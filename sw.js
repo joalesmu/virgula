@@ -1,86 +1,21 @@
-/*
- * Vírgula · memoria sonora viva
- * Service Worker de la versión pública 1.0.0 (compilación interna 1.3.6)
- * Copyright (c) 2026 Alejandro Estrada
- * SPDX-License-Identifier: AGPL-3.0-only
- *
- * Al publicar una versión nueva:
- * 1. Cambia VERSION en este archivo.
- * 2. Coordina BUILD_INTERNO en src/10_base.js.
- * 3. Ejecuta python3 construir.py y publica juntos index.html y sw.js.
- */
+/* Visor del catálogo · service worker: guarda el visor en el aparato para que abra sin internet.
+   Copyright (c) 2026 Alejandro Estrada · SPDX-License-Identifier: AGPL-3.0-only
+   Solo guarda los archivos del visor. Los datos del catálogo, las imágenes y los audios los guarda el propio visor
+   (copia del catálogo y «📥 Descargar para usar sin conexión»); las consultas al catálogo pasan directo, sin tocarse.
+   Al publicar una versión nueva, cambia VERSION: el visor avisa «Hay una versión nueva». */
+const VERSION = 'taniuk-1.3.1';
+const ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './iconos/icono-192.png', './iconos/icono-512.png', './iconos/icono-maskable-512.png', './iconos/apple-touch-icon.png', './iconos/favicon-32.png', './iconos/taniuk.svg', './idiomas/lista.json'];
 
-const VERSION = 'virgula-1.0.0-build-1.3.6';
-const PREFIJO_CACHE = 'virgula-';
-
-const ARCHIVOS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './icono-192.png',
-  './icono-512.png',
-  './icono-maskable-512.png',
-  './apple-touch-icon.png'
-];
-
-self.addEventListener('install', evento => {
-  evento.waitUntil((async () => {
-    const cache = await caches.open(VERSION);
-    const solicitudes = ARCHIVOS.map(ruta =>
-      new Request(new URL(ruta, self.registration.scope).href, {
-        cache: 'reload',
-        credentials: 'same-origin'
-      })
-    );
-    await cache.addAll(solicitudes);
-  })());
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS.map(u => new Request(u, { cache: 'reload' })))));
 });
-
-self.addEventListener('activate', evento => {
-  evento.waitUntil((async () => {
-    const nombres = await caches.keys();
-    await Promise.all(
-      nombres
-        .filter(nombre => nombre.startsWith(PREFIJO_CACHE) && nombre !== VERSION)
-        .map(nombre => caches.delete(nombre))
-    );
-    await self.clients.claim();
-  })());
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith('visor-') || k.startsWith('taniuk-')) && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
-
-self.addEventListener('fetch', evento => {
-  const solicitud = evento.request;
-  if (solicitud.method !== 'GET') return;
-
-  const url = new URL(solicitud.url);
-  const alcance = new URL(self.registration.scope);
-  if (url.origin !== alcance.origin || !url.href.startsWith(alcance.href)) return;
-
-  if (solicitud.cache === 'no-store') {
-    evento.respondWith(fetch(solicitud));
-    return;
-  }
-
-  evento.respondWith((async () => {
-    const cache = await caches.open(VERSION);
-    const guardada = await cache.match(solicitud);
-    if (guardada) return guardada;
-
-    try {
-      return await fetch(solicitud);
-    } catch (error) {
-      if (solicitud.mode === 'navigate') {
-        const indice = await cache.match(new URL('./index.html', alcance).href);
-        if (indice) return indice;
-      }
-      throw error;
-    }
-  })());
+// Solo los archivos del propio visor: primero lo guardado (abre al instante aunque la señal sea mala)
+self.addEventListener('fetch', e => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin) return;
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request).catch(() => caches.match('./index.html'))));
 });
-
-self.addEventListener('message', evento => {
-  const mensaje = evento.data;
-  if (mensaje === 'saltar' || (mensaje && mensaje.tipo === 'saltar')) {
-    self.skipWaiting();
-  }
-});
+self.addEventListener('message', e => { if (e.data === 'saltar') self.skipWaiting(); });
